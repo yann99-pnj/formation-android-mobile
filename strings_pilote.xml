@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pilote</string>
+    <string name="adresse">Adresse du robot, par exemple 192.168.1.20</string>
+    <string name="adresse_vide">Écris l\'adresse du robot</string>
+    <string name="connecter">Connecter</string>
+    <string name="couper">Couper</string>
+    <string name="joystick">Joystick : pousse vers le haut pour avancer</string>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/zone"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:contentDescription="@string/zone_pilotage"
+    android:fitsSystemWindows="true">
+
+    <TextView
+        android:id="@+id/angles"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:textSize="28sp" />
+</FrameLayout>
+<!-- À ajouter dans strings.xml :
+     zone_pilotage     « Garde un doigt ici pour piloter »
+     pas_de_gyroscope  « Ce téléphone n'a pas de gyroscope »
+     angles            « Avant : %1$.0f°\nCôté : %2$.0f° » -->

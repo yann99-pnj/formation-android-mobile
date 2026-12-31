@@ -1,0 +1,614 @@
+@part Les fondations | Écrans, boutons et passages d'un écran à l'autre, en Java.
+# android | Comment Android fonctionne | Le système appelle, tu réponds
+lead: Sur un ordinateur, ton programme commence à `main` et décide de tout. Sur Android, il n'y a pas de `main`. C'est le système qui t'appelle, quand il veut, et qui peut t'arrêter à tout moment.
+but: Comprendre l'inversion des rôles, et lire la structure d'un projet.
+prep: Des bases de Java : classes, méthodes, héritage.
+@sim hero
+Appuie sur les boutons du téléphone et lis le journal. Fais monter le compteur, puis **tourne l'écran**. S'il n'est pas sauvé, il revient à zéro : l'objet a été détruit, puis recréé. C'est la première surprise de tout débutant.
+## Les étages
+@flow Ton application::activités, services | Bibliothèques Android::vues, capteurs, réseau | Moteur ART::exécute ton code | Noyau Linux::mémoire, processus, pilotes
+Chaque application est un **utilisateur Linux différent**. Elle ne voit ni les fichiers ni la mémoire des autres. Pour sortir de sa boîte, elle demande : une permission, ou un message au système.
+## Un projet
+@table Fichier | Rôle
+`AndroidManifest.xml` | La carte d'identité : écrans, permissions, nom
+`java/…/MainActivity.java` | Le code d'un écran
+`res/layout/` | La disposition des écrans
+`res/values/strings.xml` | Tous les textes, un fichier par langue
+`build.gradle.kts` | Versions et bibliothèques
+@end
+## Trois numéros à ne pas confondre
+@table Réglage | Signifie
+`minSdk` | Le plus vieil Android accepté
+`compileSdk` | La version dont tu peux utiliser les fonctions
+`targetSdk` | La version dont tu acceptes les règles
+@end
+Fin 2026, Google Play exige `targetSdk` 36, c'est-à-dire Android 16, pour publier ou mettre à jour. Ce seuil monte chaque année.
+## Lire une panne
+Ouvre **Logcat**, cherche `FATAL EXCEPTION`, puis la première ligne qui contient le nom de **ton** paquet. Neuf fois sur dix, la réponse est là.
+> L'erreur du premier jour : `NullPointerException` sur un bouton. `findViewById` a rendu `null`, parce que l'identifiant n'existe pas dans **cette** mise en page, ou qu'on l'a appelé avant `setContentView`.
+? Ton application lit-elle les photos d'une autre ? | Non, pas sans passer par le système : un sélecteur de photos, un intent ou une permission.
+? `minSdk` 24, et tu appelles une fonction de l'API 33. Que faire ? | Tester `Build.VERSION.SDK_INT >= 33` et prévoir l'autre cas. Sinon, plantage sur les anciens.
+# interface | Dessiner un écran | XML, dp et contraintes
+lead: Ton écran est parfait sur ton téléphone. Sur celui du professeur, le bouton « Envoyer » a disparu sous le clavier.
+but: Écrire une mise en page qui s'adapte.
+prep: Comment Android fonctionne.
+@snippet res/layout/activity_main.xml, en XML
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <EditText
+        android:id="@+id/vitesse"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="@string/vitesse"
+        android:inputType="number" />
+
+    <Button
+        android:id="@+id/envoyer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/envoyer" />
+</LinearLayout>
+@end
+- `match_parent` : toute la place. `wrap_content` : juste ce qu'il faut.
+- `0dp` avec `layout_weight="1"` : tout ce qui reste.
+- `@+id/envoyer` crée l'identifiant que ton code cherchera.
+## dp et sp, jamais px
+@sim densite
+Un bouton de 48 px est confortable sur un vieil écran, minuscule sur un écran fin. Le **dp** corrige :
+= px = dp \times \frac{\text{densité (ppp)}}{160}
+Le **sp** fait pareil pour le texte, et suit en plus la taille choisie par l'utilisateur. Une cible tactile doit mesurer au moins **48 dp**, environ 7,6 mm.
+## Quel conteneur ?
+@table Conteneur | Pour
+`LinearLayout` | Une colonne ou une ligne simple
+`ConstraintLayout` | Un écran riche, sans empiler dix conteneurs
+`FrameLayout` | Superposer
+`ScrollView` | Quand le contenu dépasse, clavier ouvert compris
+@end
+> Depuis Android 15, une application récente dessine **sous** les barres du système. Si ton titre passe sous l'heure, ajoute `android:fitsSystemWindows="true"` au conteneur principal, ou applique les marges du système.
+? Densité 420 ppp. Combien de pixels pour 48 dp ? | $48 \times 420/160 = 126$ px.
+? Pourquoi écrire `@string/envoyer` au lieu de « Envoyer » ? | Pour traduire sans toucher au code, et corriger un texte à un seul endroit.
+# evenements | Boutons, champs et dialogues | Écouter l'utilisateur, sans le croire
+lead: L'utilisateur tapera « douze » dans le champ vitesse. Ou rien. Ou 99999. Ton code doit s'y attendre.
+but: Lire une saisie, la vérifier, demander confirmation.
+prep: Dessiner un écran.
+@snippet Lire, vérifier, confirmer, en Java
+Spinner direction = findViewById(R.id.direction);
+direction.setAdapter(ArrayAdapter.createFromResource(this, R.array.directions, android.R.layout.simple_spinner_dropdown_item));
+
+EditText champ = findViewById(R.id.vitesse);
+findViewById(R.id.envoyer).setOnClickListener(v -> {
+    Integer vitesse = lireVitesse(champ);
+    if (vitesse == null) return;                       // l'erreur est déjà affichée
+    String d = direction.getSelectedItem().toString();
+    new AlertDialog.Builder(this)
+        .setTitle(R.string.confirmer)
+        .setMessage(getString(R.string.resume, d, vitesse))       // « %1$s à %2$d % »
+        .setPositiveButton(R.string.envoyer, (x, w) -> envoyer(d, vitesse))
+        .setNegativeButton(android.R.string.cancel, null)
+        .show();
+});
+
+/** Rend la vitesse, ou null si la saisie est mauvaise. */
+private Integer lireVitesse(EditText champ) {
+    try {
+        int v = Integer.parseInt(champ.getText().toString().trim());
+        if (v >= 0 && v <= 100) return v;
+    } catch (NumberFormatException e) { /* même message */ }
+    champ.setError(getString(R.string.vitesse_invalide));
+    return null;
+}
+@end
+## Pourquoi `getSelectedItem()` peut mentir
+Ne compare jamais le **texte affiché** : en anglais, « Avancer » devient « Forward », et ton robot ne bouge plus. Utilise la position, ou une liste de codes dans le même ordre que la liste affichée.
+## Trois retours possibles
+@table Outil | Pour
+`setError` | Une saisie fausse : à côté du champ
+`Snackbar` | Un événement passager, avec « Annuler »
+`AlertDialog` | Une décision, ou un danger
+@end
+> Un dialogue pour chaque clic, et plus personne ne les lit. Garde-les pour ce qui ne se rattrape pas : faire bouger une machine, effacer.
+? `inputType="number"` suffit-il à valider ? | Non. Le champ peut être vide, ou contenir un nombre trop grand pour un `int`.
+? Deux appuis très rapides sur « Envoyer » ? | Deux envois. Désactive le bouton pendant l'action.
+# cycle | Le cycle de vie | Naître, s'effacer, mourir, revenir
+lead: Un appel arrive pendant que ton robot roule. L'écran change. Ton application est-elle encore en train de le piloter ?
+but: Mettre chaque chose dans la bonne méthode et ne rien perdre à la rotation.
+prep: Comment Android fonctionne.
+@table Méthode | L'écran est | À faire
+`onCreate` | Fabriqué | Mise en page, écouteurs
+`onStart` / `onStop` | Visible / caché | Ouvrir, fermer une connexion
+`onResume` / `onPause` | Au premier plan / non | Capteurs, caméra
+`onSaveInstanceState` | Peut-être condamné | Noter les petites valeurs
+`onDestroy` | Détruit | Presque rien : **pas garanti**
+@end
+Règle simple : ce qu'on ouvre dans l'une, on le ferme dans sa jumelle.
+@code CycleDeVie.java
+Compare les deux dernières lignes. Au retour de l'accueil, l'objet est **le même** : 3 et 3. À la rotation, c'en est **un autre** : seul le compteur écrit dans le `Bundle` survit.
+## Où garder quoi ?
+@table Donnée | Où | Survit à
+Texte en cours, position | `onSaveInstanceState` | Rotation, arrêt par le système
+Résultat déjà téléchargé | `ViewModel` | Rotation
+Réglages, carnet | Fichier, base | Tout
+Connexion ouverte | Nulle part : on rouvre | Rien
+@end
+## Le bon réflexe pour un robot
+Dans `onStop`, **arrête le robot**. Plus personne ne regarde l'écran, donc plus personne ne pilote.
+> Teste la mort par le système : dans les options pour développeurs, active « Ne pas conserver les activités ». Beaucoup d'applications publiées échouent à ce test.
+? Où enregistrer un brouillon important ? | Dans `onStop`, ou à chaque modification. Pas dans `onDestroy`, qui peut ne jamais venir.
+? Bloquer la rotation règle-t-il le problème ? | Non. Changer de langue, plier l'écran ou passer en fenêtres recrée aussi l'activité.
+# intents | Les intents | Parler à un autre écran, ou à une autre application
+lead: Une application ne peut pas ouvrir la porte d'une autre. Mais elle peut confier une lettre au système : « donne ceci à qui saura s'en occuper ».
+but: Passer des données entre écrans et entre applications, et recevoir une réponse.
+prep: Boutons, champs et dialogues.
+@table Intent | Dit | Exemple
+**Explicite** | Qui | Mon écran de réglages
+**Implicite** | Quoi | « Quelqu'un sait envoyer un courriel ? »
+@end
+## Dans la même application
+@snippet Aller, en Java
+Intent i = new Intent(this, ConfirmationActivity.class);
+i.putExtra("direction", d);
+i.putExtra("vitesse", vitesse);
+startActivity(i);
+
+// Dans ConfirmationActivity.onCreate
+int v = getIntent().getIntExtra("vitesse", 0);          // 0 si l'expéditeur a oublié
+@end
+## Vers une autre application
+@snippet L'expéditeur, en Java
+Intent i = new Intent("fr.yann.robot.COMMANDE");         // une action à toi, avec ton nom de domaine
+i.setPackage("fr.yann.recepteur");                       // une seule destinataire
+i.putExtra("direction", d);
+i.putExtra("vitesse", vitesse);
+try { startActivity(i); }
+catch (ActivityNotFoundException e) { Snackbar.make(vue, R.string.recepteur_absent, Snackbar.LENGTH_LONG).show(); }
+@end
+@snippet Les deux manifestes, en XML
+<!-- Le récepteur : il annonce ce qu'il sait faire -->
+<activity android:name=".MainActivity" android:exported="true">
+    <intent-filter>
+        <action android:name="fr.yann.robot.COMMANDE" />
+        <category android:name="android.intent.category.DEFAULT" />
+    </intent-filter>
+</activity>
+
+<!-- L'expéditeur : depuis Android 11, il doit déclarer qui il veut voir -->
+<queries><package android:name="fr.yann.recepteur" /></queries>
+@end
+Trois oublis expliquent presque tous les échecs : la catégorie `DEFAULT`, `exported="true"`, et `<queries>` si l'on interroge le système avant d'envoyer.
+## Le piège du deuxième envoi
+Si le récepteur est déjà ouvert en `singleTop`, `onCreate` n'est pas rappelé. Le message arrive dans `onNewIntent`. Appelle `setIntent(intent)`, puis la même méthode d'affichage. Oublie-le, et l'écran montre toujours la **première** commande.
+## Attendre une réponse
+@snippet Demander et recevoir, en Java
+private final ActivityResultLauncher<Intent> demande =
+    registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
+        if (r.getResultCode() == RESULT_OK && r.getData() != null)
+            etat.setText(r.getData().getStringExtra("reponse"));
+    });
+// plus tard :  demande.launch(i);
+// en face   :  setResult(RESULT_OK, new Intent().putExtra("reponse", "reçu")); finish();
+@end
+> **Une activité exportée est une porte ouverte à toutes les applications du téléphone.** Vérifie chaque valeur reçue, comme une saisie. Pour faire bouger une machine, exige une confirmation ou une permission à toi, de niveau `signature`.
+? Tu lis `getStringExtra("vitesse")`, mais l'autre a envoyé un `int`. Résultat ? | `null`. Le type fait partie du contrat.
+? Peut-on passer une photo de 5 Mo dans un extra ? | Non : la limite commune est d'environ 1 Mo, et l'application plante. On passe une adresse `content://`.
+# listes | Les listes | RecyclerView, ou l'art de réutiliser
+lead: Dix mille lignes à afficher, et seulement dix objets fabriqués. Toute la fluidité d'Android tient dans cette économie.
+but: Écrire un adaptateur, et éviter le piège du recyclage.
+prep: Dessiner un écran.
+@code Recyclage.java
+La ligne qui sort en haut est nettoyée et resservie en bas. Mais « nettoyée », c'est **toi** qui le fais.
+@snippet Un adaptateur complet, en Java
+class RobotAdapter extends RecyclerView.Adapter<RobotAdapter.Ligne> {
+    interface Clic { void sur(Robot r); }
+    private final List<Robot> robots; private final Clic clic;
+    RobotAdapter(List<Robot> r, Clic c) { robots = r; clic = c; }
+
+    static class Ligne extends RecyclerView.ViewHolder {
+        final TextView nom; final CheckBox choisi;
+        Ligne(View v) { super(v); nom = v.findViewById(R.id.nom); choisi = v.findViewById(R.id.choisi); }
+    }
+    @NonNull @Override public Ligne onCreateViewHolder(@NonNull ViewGroup p, int type) {
+        return new Ligne(LayoutInflater.from(p.getContext()).inflate(R.layout.ligne_robot, p, false));
+    }
+    @Override public void onBindViewHolder(@NonNull Ligne l, int position) {
+        Robot r = robots.get(position);
+        l.nom.setText(r.nom);
+        l.choisi.setOnCheckedChangeListener(null);        // d'abord détacher l'ancien écouteur
+        l.choisi.setChecked(r.choisi);                    // TOUJOURS les deux cas, coché et décoché
+        l.choisi.setOnCheckedChangeListener((b, c) -> r.choisi = c);
+        l.itemView.setOnClickListener(v -> clic.sur(r));
+    }
+    @Override public int getItemCount() { return robots.size(); }
+}
+@end
+Il ne reste qu'à dire comment ranger : `liste.setLayoutManager(new LinearLayoutManager(this))`. **Sans lui, rien ne s'affiche**, et sans message d'erreur.
+> L'état vit dans la **donnée**, jamais dans la vue. La vue n'est qu'un reflet prêté pour quelques secondes.
+? Pourquoi `inflate(…, p, false)` et pas `true` ? | RecyclerView attache lui-même la ligne. Avec `true`, elle serait attachée deux fois : plantage.
+? Une seule ligne change. `notifyDataSetChanged()` ? | Ça marche, mais tout se redessine. `notifyItemChanged(i)`, ou mieux `ListAdapter`, qui calcule la différence.
+@part Relier au monde | Réseau, données, capteurs et robots.
+# fils | Le fil principal | Ne jamais faire attendre le doigt
+lead: Un seul fil dessine l'écran et reçoit les doigts. Fais-lui attendre le réseau, et l'application est « morte » aux yeux de l'utilisateur.
+but: Sortir les travaux longs du fil principal, et y revenir.
+prep: Le cycle de vie.
+@sim fil
+À 60 images par seconde, il a **16,7 ms** pour tout faire. À 120, la moitié. Un travail de 100 ms, et l'écran saute.
+@code FilPrincipal.java
+Au bout d'environ 5 secondes sans réponse, Android propose de fermer l'application : c'est l'**ANR**.
+@snippet Partir et revenir, en Java
+private final ExecutorService fond = Executors.newSingleThreadExecutor();
+
+fond.execute(() -> {
+    String mesure = robot.lireMesure();                   // long : ici, on a le droit d'attendre
+    runOnUiThread(() -> texte.setText(mesure));           // l'écran : seulement depuis le fil principal
+});
+@end
+- Le réseau sur le fil principal : `NetworkOnMainThreadException`.
+- L'écran depuis un autre fil : `CalledFromWrongThreadException`.
+## Deux fils, une variable
+`n++` cache trois gestes : lire, ajouter, écrire. Deux fils s'y croisent, et des ajouts disparaissent. Solutions : `AtomicInteger`, `synchronized`, ou mieux, **une seule** personne qui modifie.
+## Travailler sans écran
+@table Besoin | Outil
+Pendant que l'écran est là | Exécuteur, ou coroutine
+Plus tard, même après redémarrage | `WorkManager`
+Tout de suite, visible, longtemps | Service au premier plan, avec notification
+@end
+? Un `Thread` garde une référence à une activité tournée depuis longtemps. Risque ? | Une fuite de mémoire, et un plantage s'il touche un écran mort. Arrête-le dans `onStop`.
+? Calcul de 30 ms à chaque image. Combien d'images par seconde ? | Environ 30 au lieu de 60.
+# reseau | Le réseau | HTTP, JSON et sockets
+lead: Le réseau sera lent, coupé, ou menteur. Une application qui n'a été testée que sur ton Wi-Fi n'a pas été testée.
+but: Échanger avec un serveur ou un robot, avec des temps limites.
+prep: Le fil principal.
+## Demander à un serveur
+@snippet HTTP et JSON, sur un fil de fond, en Java
+HttpURLConnection c = (HttpURLConnection) new URL("https://exemple.org/robots/3").openConnection();
+c.setConnectTimeout(3000); c.setReadTimeout(3000);
+try {
+    if (c.getResponseCode() != 200) throw new IOException("réponse " + c.getResponseCode());
+    String s = new String(c.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    JSONObject o = new JSONObject(s);
+    int batterie = o.getInt("batterie"); String etat = o.optString("etat", "inconnu");
+} finally { c.disconnect(); }
+@end
+Dans un vrai projet, **Retrofit** ou **Ktor** écrivent cela pour toi. Au-dessous, c'est la même chose.
+## Parler directement à un robot
+@code Trames.java
+La première ligne est l'erreur la plus courante des projets d'étudiants. Un `read()` ne rend pas « un message » : il rend **ce qui est arrivé**. Il faut une règle de découpe, ici le retour à la ligne.
+@table Permission | Pour
+`INTERNET` | Toute connexion ; accordée sans question
+`ACCESS_LOCAL_NETWORK` | Le réseau local, à demander si tu cibles Android 17
+@end
+> **Nouveauté qui touchera ton robot.** Une application qui cible Android 17 (API 37) ne peut plus joindre un appareil du réseau local sans cette permission, demandée à l'utilisateur. En ciblant 36, la règle n'est pas encore appliquée d'office. Prévois-la.
+## Sécurité
+HTTP en clair est bloqué par défaut. N'ouvre l'exception que pour l'adresse du robot, dans `network_security_config.xml`, jamais pour tout Internet. Et ne mets **jamais** une clé secrète dans l'application : n'importe qui peut l'ouvrir et la lire.
+? Depuis l'émulateur, quelle adresse pour ton ordinateur ? | `10.0.2.2`. `localhost` y désigne l'émulateur lui-même.
+? Le serveur répond 200, mais le JSON n'a pas « batterie ». Que se passe-t-il ? | `getInt` lance une `JSONException`. Attrape-la, ou utilise `optInt` avec une valeur prévue.
+# donnees | Garder des données | Préférences, fichiers et base
+lead: L'utilisateur a noté trente interventions. La mise à jour de ton application les efface. Il ne reviendra pas.
+but: Choisir un stockage, écrire du SQL juste, prévoir les évolutions.
+prep: Le cycle de vie.
+@table Stockage | Pour | Taille
+Préférences, `DataStore` | Réglages, adresse du robot | Quelques clés
+Fichier privé | Un journal, une image | Moyen
+**Room**, au-dessus de SQLite | Des objets reliés, des recherches | Grand
+@end
+@snippet Un réglage, en Java
+SharedPreferences p = getSharedPreferences("reglages", MODE_PRIVATE);
+p.edit().putString("adresse", "192.168.1.20").apply();     // apply : sans bloquer
+String a = p.getString("adresse", "");
+@end
+@code carnet.py
+Quatre leçons en vingt lignes.
+- `LEFT JOIN` garde le robot sans intervention. Un simple `JOIN` l'aurait effacé du tableau.
+- Un texte collé dans une requête est une **faille**. Un paramètre `?` règle tout. Room les met d'office.
+- Une clé étrangère refuse l'intervention fantôme.
+- Ajouter une colonne ne casse rien, si elle a une valeur par défaut.
+> Tu changes une table ? Augmente le numéro de version **et** écris la migration. `fallbackToDestructiveMigration()` veut dire « efface tout ». Acceptable en cours, jamais chez un utilisateur.
+? Mot de passe dans les préférences ? | Non. Garde plutôt un jeton que le serveur peut annuler, chiffré par le `Keystore`.
+? Pourquoi un index sur (robot, jour) ? | Les interventions d'un robot, triées par date, sortent sans lire toute la table.
+# capteurs | Capteurs et permissions | Le téléphone est un robot
+lead: Accéléromètre, gyroscope, caméra, GPS, micro : ton téléphone a plus de capteurs que la plupart des robots d'école. Aucun ne dit vrai tout seul.
+but: Lire un capteur, fusionner deux mesures, demander une permission correctement.
+prep: Le cycle de vie.
+## Deux capteurs, deux défauts
+@table   | Accéléromètre | Gyroscope
+Mesure | Gravité **et** secousses | Vitesse de rotation
+Bon | Longtemps, au repos | Vite, sur le coup
+Mauvais | Dès que la main tremble | Il dérive
+@end
+= \theta \leftarrow k\,(\theta + \omega\,\Delta t) + (1-k)\,\theta_{acc} \qquad k = \frac{\tau}{\tau + \Delta t}
+@sim filtre
+Pousse $\tau$ à zéro : l'angle tremble. Pousse-le au bout : il glisse. Le bon réglage est entre les deux.
+@code Inclinaison.java
+De 6,9° d'erreur, ou 57° de dérive, à **0,8°**. Signaux simulés : une main réelle tremble autrement, mais la méthode est celle des drones.
+Les capteurs s'allument dans `onResume` et s'éteignent dans `onPause`. Oublie la seconde, et la batterie se vide dans la poche.
+## Demander une permission
+@snippet Au bon moment, en Java
+private final ActivityResultLauncher<String> demande =
+    registerForActivityResult(new ActivityResultContracts.RequestPermission(), accordee -> {
+        if (accordee) ouvrirCamera(); else expliquerSansCamera();       // l'application continue
+    });
+
+void surClicCamera() {
+    if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) ouvrirCamera();
+    else demande.launch(Manifest.permission.CAMERA);
+}
+@end
+- Demande **quand on en a besoin**, pas à l'ouverture.
+- Explique avant, en une phrase.
+- Un refus est une réponse normale. Après deux refus, le système ne montre plus la question : il faut passer par les réglages.
+? `SensorEvent.timestamp` ou l'heure du système pour $\Delta t$ ? | Le premier : c'est l'instant de la mesure, en nanosecondes. L'heure du système mesure aussi l'attente.
+? Pourquoi l'accéléromètre posé à plat indique-t-il 9,81 vers le haut ? | Il mesure la force du support, pas le mouvement. En chute libre, il lirait zéro.
+# bluetooth | Le Bluetooth | Un fil invisible vers ta carte
+lead: Pas de Wi-Fi dans l'atelier ? Un module à 5 € sur l'Arduino, et ton téléphone devient la télécommande. À condition d'accepter que des octets se perdent.
+but: Choisir la bonne variante et écrire un protocole qui se rattrape.
+prep: Le réseau ; capteurs et permissions.
+@table   | Classique (SPP) | Basse énergie (BLE)
+Modules | HC-05 | ESP32, HM-10
+Ressemble à | Un câble série | Un tableau de valeurs à lire
+Côté Android | `BluetoothSocket` | `BluetoothGatt`
+Un envoi | Un flot | 20 octets par défaut, plus après accord
+Énergie | Moyenne | Très faible
+@end
+@snippet Bluetooth classique, sur un fil de fond, en Java
+// UUID réservé au port série
+UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+BluetoothSocket s = appareil.createRfcommSocketToServiceRecord(SPP);
+s.connect();                                             // plusieurs secondes : jamais sur le fil principal
+s.getOutputStream().write(Protocole.emballer((byte) 1, (byte) 60, (byte) -60));
+@end
+Permissions, depuis Android 12 : `BLUETOOTH_CONNECT`, et `BLUETOOTH_SCAN` pour chercher. Les deux se demandent à l'utilisateur.
+## Un protocole qui se rattrape
+@flow A5::début | Longueur::n | Données::n octets | Contrôle::CRC-8
+@code Protocole.java
+Le lecteur ne suppose **rien** : ni que les paquets sont entiers, ni qu'ils sont propres. S'il se trompe de début, il n'avance que d'un octet et cherche encore. Aucun message faux n'est passé dans cet essai.
+> Un seul octet ne protège pas de tout : 1 faute sur 256 environ peut passer un CRC-8 si la trame est vraiment détruite. Pour un ordre dangereux, ajoute un numéro et une confirmation.
+? HC-05 : apparié, mais `connect()` échoue. Trois pistes ? | Déjà connecté à un autre téléphone ; permission non accordée ; recherche encore en cours, qu'il faut arrêter avec `cancelDiscovery()`.
+? Pourquoi ne pas recommencer la lecture après la trame rejetée entière ? | Son « début » était peut-être une donnée égale à A5. En sautant tout, on jetterait aussi la vraie trame qui suit.
+@part Android moderne | Kotlin, coroutines, architecture et Compose.
+# kotlin | De Java à Kotlin | Moins de lignes, moins d'oublis
+lead: Google recommande Kotlin depuis 2019. Le Java que tu connais reste valable : les deux langages vivent dans le même projet.
+but: Lire et écrire un Kotlin simple.
+prep: Toute la première partie.
+@code 01_kotlin.kt
+@table Java | Kotlin
+`final int x = 3;` | `val x = 3`
+`int x = 3;` | `var x = 3`
+`if (s != null) s.length()` | `s?.length`
+Classe de 40 lignes avec `equals` | `data class`
+`x -> x + 1` | `{ it + 1 }`
+`static` | `companion object`
+@end
+## Le vrai gain : null
+En Java, tout peut être `null`, et on le découvre chez l'utilisateur. En Kotlin, `String` ne peut **pas** l'être ; `String?` le peut, et le compilateur t'oblige à prévoir le cas.
+> `!!` veut dire « je te jure que ce n'est pas null ». S'il l'est, plantage. Chaque `!!` dans un projet est une question restée sans réponse.
+Android Studio convertit un fichier Java : menu Code, « Convert Java File to Kotlin File ». Relis toujours le résultat.
+? `val` rend-il une liste immuable ? | Non : `val` interdit de changer de liste. Pour le contenu, il faut `List`, et non `MutableList`.
+? Que vaut `r.poste?.length ?: 0` si `poste` est null ? | 0.
+# coroutines | Les coroutines | Attendre sans bloquer
+lead: Cent mille attentes en même temps, sur un seul fil. Et du code qui se lit de haut en bas.
+but: Lancer, combiner et arrêter des travaux.
+prep: De Java à Kotlin ; le fil principal.
+@code 02_coroutines.kt
+Une fonction `suspend` peut **se mettre en pause** et rendre le fil à quelqu'un d'autre. Le code ressemble à du code simple, sans cascade de rappels.
+@snippet Dans un ViewModel, en Kotlin
+fun charger() {
+    viewModelScope.launch {                              // s'arrête tout seul avec l'écran
+        val r = withContext(Dispatchers.IO) { api.robot(3) }
+        _etat.update { it.copy(robot = r) }              // de retour sur le fil principal
+    }
+}
+@end
+@table Répartiteur | Pour
+`Main` | L'écran
+`IO` | Réseau, fichiers, base
+`Default` | Calculs lourds
+@end
+## La portée
+Une coroutine vit dans une **portée**. La portée meurt, ses coroutines aussi : plus de fuite, plus d'écran mort qu'on essaie de modifier. C'est la leçon du bloc `finally` à la fin du programme.
+> N'avale jamais `CancellationException` dans un `catch (e: Exception)` : tu empêcherais l'arrêt. Attrape `IOException`, précisément.
+? `delay(1000)` et `Thread.sleep(1000)` sur le fil principal ? | Le premier laisse l'écran vivre. Le second le fige une seconde.
+? Pourquoi 300 ms et pas 500 dans le second essai ? | `async` lance les deux lectures ensemble : on attend la plus longue.
+# architecture | L'architecture | Un état, un seul sens
+lead: L'application affiche « connecté » alors que le bouton dit « connecter ». Deux variables se contredisent. La solution n'est pas de les synchroniser : c'est de n'en avoir qu'une.
+but: Organiser un écran autour d'un état unique, et le tester.
+prep: Les coroutines.
+@flow Écran::affiche l'état, envoie des gestes | ViewModel::calcule le nouvel état | Dépôt::décide d'où viennent les données | Sources::base, réseau, robot
+Les gestes descendent, l'état remonte. **Jamais l'inverse.**
+@code 03_etat.kt
+Regarde deux détails. Le bouton gris n'est pas une variable : il se **déduit** de l'état. Et passer de 100 à 100 n'affiche rien : `StateFlow` ne prévient que d'un vrai changement.
+La fonction `reduire` ne connaît ni l'écran ni Android. Ses règles de sécurité se testent en une ligne et en une milliseconde.
+@table Va dans | Exemple
+L'écran | Une animation, le texte en cours de frappe
+Le ViewModel | L'état, les règles de l'écran
+Le dépôt | « Réseau d'abord, sinon la base »
+@end
+> Ne passe jamais une `Activity` ou une vue à un ViewModel. Il vit plus longtemps qu'elle : fuite garantie.
+? Qui survit à la rotation, l'activité ou le ViewModel ? | Le ViewModel. C'est sa raison d'être.
+? Où écrire « vitesse limitée à 30 % si la batterie est faible » ? | Dans le ViewModel, ou dessous. Et aussi dans le robot : l'application n'est pas une sécurité.
+# compose | Jetpack Compose | L'écran est une fonction
+lead: Plus de XML, plus de `findViewById`. Tu décris l'écran pour un état donné. Quand l'état change, Compose redessine ce qui a changé.
+but: Lire et écrire un écran Compose.
+prep: L'architecture.
+@snippet Un écran complet, avec Compose
+@Composable
+fun Pilote(vm: PiloteVM) {
+    val etat by vm.etat.collectAsStateWithLifecycle()
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(if (etat.connecte) "Connecté" else "Hors ligne", style = MaterialTheme.typography.titleLarge)
+        Slider(etat.vitesse.toFloat(), { vm.geste(Geste.Curseur(it.toInt())) }, valueRange = 0f..100f, enabled = etat.peutRouler)
+        if (!etat.connecte) Button({ vm.geste(Geste.Connecter) }) { Text("Connecter") }
+        etat.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+@end
+Pas de `setText`, pas de `setVisibility`. Le `if` **est** la visibilité.
+## Se souvenir
+@table Écriture | Survit à
+`var x by remember { … }` | Un nouveau dessin
+`rememberSaveable` | La rotation
+Le ViewModel | La rotation, et il porte les règles
+@end
+## Remonter l'état
+Un composant réutilisable ne garde rien. Il reçoit une valeur et prévient d'un changement : `Champ(valeur, onChange)`. On peut alors le tester, l'afficher en aperçu et s'en servir ailleurs.
+> Une fonction `@Composable` peut être rappelée des dizaines de fois par seconde. **Aucun effet dedans** : ni réseau, ni base, ni journal. Un effet se place dans `LaunchedEffect(clé)`.
+@table XML et vues | Compose
+`RecyclerView` et adaptateur | `LazyColumn { items(…) }`
+`findViewById` | Inutile
+`onDraw` | `Canvas { … }`
+Encore partout en entreprise | Choix de départ aujourd'hui
+@end
+? `var n = 0` dans une fonction composable, puis `n++` au clic. Que voit-on ? | Rien. Il faut un état observable : `var n by remember { mutableIntStateOf(0) }`.
+? Pourquoi donner une `key` dans `items` ? | Pour que Compose reconnaisse une ligne déplacée, au lieu de croire qu'elle a changé.
+# qualite | Finir et publier | Tests, accessibilité, batterie, magasin
+lead: « Ça marche chez moi » n'est que la moitié du travail. L'autre moitié, c'est chez les autres.
+but: Vérifier une application et la publier proprement.
+prep: Toutes les leçons précédentes.
+## Les tests
+@flow Beaucoup::tests de logique, sur l'ordinateur, en millisecondes | Quelques-uns::base et ViewModel | Peu::l'écran entier, sur un téléphone
+Plus la logique est séparée de l'écran, plus la première case est grande. C'est tout l'intérêt de la leçon précédente.
+## La liste d'avant
+- Tourner l'écran sur **chaque** page. Puis avec « Ne pas conserver les activités ».
+- Mode avion, puis Wi-Fi lent.
+- Texte agrandi à 200 %, mode sombre, lecteur d'écran **TalkBack**.
+- Refuser chaque permission.
+- Batterie à 5 %, et une nuit dans la poche.
+## Accessibilité
+Chaque image utile a une `contentDescription`. Le contraste du texte atteint 4,5 pour 1. Une couleur ne porte jamais seule une information : rouge **et** « Arrêt ».
+## Publier
+@table Étape | À savoir
+Signer | Garde la clé en deux endroits. Avec Play App Signing, Google garde celle qui compte
+Construire | Un `.aab` pour le magasin, un `.apk` pour essayer
+Réduire | R8 enlève le code inutile ; teste la version finale
+Déclarer | Données collectées, politique de confidentialité
+Tester | Un compte personnel récent doit passer par un test fermé avant la mise en ligne
+Déployer | 5 % des utilisateurs, puis plus
+@end
+Les règles du magasin changent souvent : lis celles du jour.
+? L'application plante seulement en version finale. Suspect ? | R8 a renommé ou retiré une classe utilisée par son nom, du JSON par exemple. Il faut une règle `-keep`.
+? Pourquoi `versionCode` doit-il augmenter ? | Le système compare ce nombre, pas le nom de version, pour savoir ce qui est plus récent.
+@part Projets | Trois applications pour la robotique.
+# projet-pilote | Projet 1 : la télécommande | Joystick, Wi-Fi et sécurité
+lead: Un joystick dessiné à la main, un robot sur le réseau, et une règle au-dessus de toutes les autres : si quelque chose se tait, tout s'arrête.
+but: Construire une application complète, en Java, et prouver sa sécurité.
+prep: Le cycle de vie ; le fil principal ; le réseau.
+@sim joystick
+@flow Joystick::x et y, de −1 à 1 | Mélange::roue gauche, roue droite | Liaison::dix envois par seconde | Robot::roule, et surveille le silence
+## 1. Du pouce aux roues
+= g = y + x \qquad d = y - x
+On divise ensuite les deux par le plus grand s'il dépasse 1 : le robot garde la **direction**, même à fond.
+@code Melange.java
+## 2. La liaison
+@code LienRobot.java
+Trois choix à remarquer. L'écran dépose une consigne et repart : il n'attend jamais. Une erreur **remet la consigne à zéro**. L'attente double à chaque échec, pour ne pas harceler un robot éteint.
+## 3. Le robot, simulé
+@code RobotSimule.java
+## 4. L'essai, sans téléphone
+@code EssaiPilotage.java
+Lis les deux dernières lignes. Après la coupure, il ne repart pas. Et quand l'application se fige, câble branché, c'est **le robot** qui s'arrête. La sécurité ne vit jamais dans le téléphone.
+## 5. L'écran
+@code JoystickView.java
+@code PiloteActivity.java
+@code activity_pilote.xml
+@code strings_pilote.xml
+@code AndroidManifest_pilote.xml
+## Monter le projet
+- Android Studio : New Project, **Empty Views Activity**, langage Java, paquet `fr.yann.pilote`, nom « Pilote ».
+- Copie les fichiers Java dans le paquet, avec `package fr.yann.pilote;` en première ligne de `Melange` et `LienRobot`. Copie les XML à leur place, sans le suffixe `_pilote` pour `strings` et le manifeste.
+- Sur l'ordinateur : `javac RobotSimule.java`, puis `java RobotSimule`. Même Wi-Fi, port 5000.
+> **Ce qui a été vérifié** : la logique et la liaison ont tourné sur un ordinateur. Les classes Android ont été compilées contre des modèles de l'API, pas sur un téléphone. Commence avec les **roues en l'air**.
+## Aller plus loin
+- Remplace le robot simulé par un ESP32 qui lit les mêmes lignes `V gauche droite`.
+- Garde l'adresse dans les préférences.
+- Ajoute un bouton d'arrêt rouge, toujours visible.
+? Pourquoi `couper()` dans `onStop` et non dans `onPause` ? | Une notification ou un dialogue peut mettre en pause sans cacher l'écran. Couper dès `onPause` est encore plus prudent : c'est un choix à faire, et à écrire.
+? L'écran tourne. Que devient la liaison ? | Elle est coupée, et l'utilisateur doit reconnecter. Sûr, mais agaçant : on peut fixer l'orientation de cet écran, ou placer la liaison dans un ViewModel.
+# projet-carnet | Projet 2 : le carnet de maintenance | Kotlin, Room et Compose
+lead: Qui a changé la courroie, et quand ? Un carnet qui marche sans réseau, cherche vite, et ne perd rien.
+but: Assembler base, dépôt, ViewModel et écran.
+prep: L'architecture ; Compose ; garder des données.
+## 1. La logique, sans Android
+@code CarnetLogique.kt
+« vingt » est refusé avec le nom du champ fautif, « 20 » avec des espaces est accepté. L'écran se met à jour seul quand la base **ou** le filtre change : c'est `combine`.
+## 2. L'application
+@code CarnetApp.kt
+Le `Depot` est une interface. Dans l'application, il parle à Room ; dans l'essai, à une liste. **La logique ne voit pas la différence**, et c'est ce qui permet de la tester.
+## Monter le projet
+- Nouveau projet **Empty Activity** (Compose), paquet `fr.yann.carnet`, `minSdk` 26.
+- Ajoute Room (`room-runtime`, `room-ktx`, `room-compiler` avec le greffon KSP) et `lifecycle-runtime-compose`. Prends les versions proposées par Android Studio.
+- Ajoute `package fr.yann.carnet` en tête de `CarnetLogique.kt`, retire sa fonction `main` et son `DepotMemoire`, et déclare `CarnetActivity` dans le manifeste.
+> La logique a été exécutée. La syntaxe de `CarnetApp.kt` a été vérifiée, mais **l'application n'a pas été compilée avec les bibliothèques Android** ici. Une version différente de Room ou de Compose peut demander une petite retouche.
+## Aller plus loin
+- Une photo par intervention, avec le sélecteur du système.
+- Exporter en CSV et partager par un intent.
+- Un rappel tous les 30 jours avec `WorkManager`.
+- Une version 2 de la base avec les pièces changées, **et sa migration**.
+? Pourquoi `WhileSubscribed(5000)` ? | La lecture de la base s'arrête 5 s après le départ du dernier écran. Une rotation dure moins : on ne recommence pas pour rien.
+# projet-inclinaison | Projet 3 : piloter en penchant | Capteurs, fusion et homme mort
+lead: Penche le téléphone en avant, le robot avance. Lâche l'écran, il s'arrête. Tu réutilises la liaison du projet 1.
+but: Transformer une mesure bruitée en commande sûre.
+prep: Projet 1 ; capteurs et permissions.
+@sim filtre
+@flow Mesures::accéléromètre et gyroscope | Fusion::angle propre | Zone morte::5 degrés | Courbe::douce au début | Doigt posé ?::sinon zéro | Liaison::projet 1
+La consigne suit le **carré** de l'inclinaison : 10° donnent 3 % de vitesse, 20° donnent 25 %, 35° donnent tout. On est précis au début, rapide ensuite.
+@code InclinaisonActivity.java
+@code activity_inclinaison.xml
+Copie aussi `Inclinaison.java`, avec `package fr.yann.pilote;` en première ligne. Lance l'écran avec l'adresse : `new Intent(this, InclinaisonActivity.class).putExtra("adresse", h)`. Déclare-la dans le manifeste, sans `exported`.
+## Les pièges
+- **Une seule liaison à la fois.** Coupe celle de l'autre écran avant.
+- La rotation de l'écran change le sens des axes. Fixe l'orientation : `android:screenOrientation="portrait"`.
+- Les signes dépendent de la façon de tenir le téléphone. Vérifie-les **roues en l'air**.
+> Le doigt posé s'appelle l'**homme mort** : on doit agir sans cesse pour autoriser le mouvement. Un téléphone qui tombe est penché. Sans homme mort, un robot dont on lâche la télécommande accélère.
+## Aller plus loin
+- Un bouton « Ici, c'est le zéro », pour piloter allongé.
+- Compare avec `TYPE_GAME_ROTATION_VECTOR`, la fusion toute faite d'Android.
+- Fais vibrer le téléphone quand le robot voit un obstacle.
+? $\tau = 0{,}5$ s et 50 mesures par seconde. Que vaut $k$ ? | $0{,}5/(0{,}5 + 0{,}02) = 0{,}96$.
+@part Bilan | Vérifier et retenir.
+# examen | Examen corrigé | Dix questions
+lead: Réponds sur papier, puis ouvre la correction.
+but: Vérifier que tout tient.
+prep: Toute la formation.
+? 1. L'utilisateur tourne l'écran. Cite les appels, dans l'ordre. | `onPause`, `onStop`, `onSaveInstanceState`, `onDestroy`, puis `onCreate` avec le Bundle, `onStart`, `onResume`.
+? 2. Combien de pixels font 100 dp à 320 ppp ? | $100 \times 320/160 = 200$ px.
+? 3. L'application B ne reçoit pas l'intent implicite de A. Trois vérifications ? | L'action identique à la lettre près, la catégorie `DEFAULT`, `exported="true"`.
+? 4. Des cases se cochent toutes seules quand on fait défiler. Cause ? | La vue recyclée garde l'état de l'ancienne ligne : il faut toujours écrire coché **ou** décoché.
+? 5. `NetworkOnMainThreadException` : que faire ? | Passer la lecture sur un exécuteur ou une coroutine, puis revenir au fil principal pour afficher.
+? 6. Un `read()` rend « vitesse 0.4 », le suivant « 2 ». Est-ce une panne ? | Non : TCP est un flot. Il faut lire jusqu'au retour à la ligne.
+? 7. En Kotlin, que vaut `s?.trim()?.toIntOrNull() ?: -1` pour `s = " x "` ? | −1 : « x » n'est pas un nombre.
+? 8. Deux lectures de 300 et 200 ms avec `async`. Durée ? | Environ 300 ms.
+? 9. Joystick à $x = 0{,}5$, $y = 1$, sans zone morte. Roues ? | 1,5 et 0,5, ramenées à 100 % et 33 %.
+? 10. L'application se fige pendant que le robot roule. Qui l'arrête ? | Le robot : sans message pendant 400 ms, il coupe ses moteurs.
+> 8 bonnes réponses ou plus : lance-toi dans ton propre projet. Entre 5 et 7 : reprends les simulateurs et le projet 1. Moins de 5 : refais le cycle de vie, les intents et le fil principal.
+# memo | Mémo | Commandes, réflexes et vocabulaire
+lead: À garder à côté d'Android Studio.
+but: Retrouver vite.
+prep: Rien.
+@table Je veux | J'écris
+Trouver une vue | `findViewById(R.id.x)`, après `setContentView`
+Changer d'écran | `startActivity(new Intent(this, B.class))`
+Revenir | `finish()`
+Afficher depuis un autre fil | `runOnUiThread(() -> …)`
+Écrire dans le journal | `Log.d("PILOTE", "x = " + x)`
+Voir le journal, au terminal | `adb logcat -s PILOTE`
+Installer | `adb install -r app.apk`
+Convertir | $px = dp \times ppp / 160$
+@end
+@table Erreur | Cause habituelle
+`NullPointerException` sur une vue | Mauvais identifiant, ou trop tôt
+`ActivityNotFoundException` | Activité absente du manifeste, ou personne pour répondre
+`CalledFromWrongThreadException` | L'écran modifié depuis un autre fil
+`TransactionTooLargeException` | Trop de données dans un intent
+Écran vide avec une liste | `LayoutManager` oublié
+@end
+@table Français | Anglais
+Cycle de vie | Lifecycle
+Fil principal | Main thread, UI thread
+Mise en page | Layout
+Dépôt | Repository
+Fuite de mémoire | Memory leak
+Portée | Scope
+Homme mort | Dead man's switch
+@end
